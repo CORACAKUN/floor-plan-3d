@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plan/Build — Floor Plan Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <div style="display:flex; align-items:center; gap:12px;">
+    <button class="menu-btn" id="menuBtn" title="Tools">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+    <div class="brand">
+      <span class="mark">PB</span>
+      <h1>Plan/Build</h1>
+      <span class="sub">floor plan &amp; instant elevation</span>
+    </div>
+  </div>
+  <div class="status">
+    <span>walls <b id="statWalls">0</b></span>
+    <span>cursor <b id="statCursor">—</b></span>
+    <span id="statMode">tool <b>wall</b></span>
+  </div>
+</header>
+
+<div class="app">
+  <aside id="sidebar">
+    <div>
+      <div class="group-label">Edit</div>
+      <div style="display:flex; gap:6px;">
+        <button class="action-btn" id="undoBtn" style="margin-bottom:0; display:flex; align-items:center; justify-content:center; gap:6px;" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 6h6a4 4 0 010 8H6M3 6l3-3M3 6l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Undo
+        </button>
+        <button class="action-btn" id="redoBtn" style="margin-bottom:0; display:flex; align-items:center; justify-content:center; gap:6px;" disabled>
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M13 6H7a4 4 0 000 8h3M13 6l-3-3M13 6l-3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Redo
+        </button>
+      </div>
+      <div class="hint" style="margin-top:6px;">Ctrl/⌘+Z to undo, Ctrl/⌘+Shift+Z (or Ctrl+Y) to redo.</div>
+    </div>
+
+    <div>
+      <div class="group-label">Draw</div>
+      <div class="tools">
+        <button class="tool-btn active" data-tool="wall">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 13L13 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="2" cy="13" r="1.6" fill="currentColor"/><circle cx="13" cy="2" r="1.6" fill="currentColor"/></svg>
+          Draw wall <span class="key">W</span>
+        </button>
+        <button class="tool-btn" data-tool="move">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 1v14M1 8h14M4 4L1 8l3 4M12 4l3 4-3 4M4 12l4 3 4-3M4 4l4-3 4 3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Move corner <span class="key">M</span>
+        </button>
+        <button class="tool-btn" data-tool="delete">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2.5h4V4M4 4l.6 9.4a1 1 0 001 .9h4.8a1 1 0 001-1L12 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Erase wall <span class="key">E</span>
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <div class="group-label">Wall settings</div>
+      <div class="field">
+        <label>Thickness <b id="thicknessVal">15 cm</b></label>
+        <input type="range" id="thickness" min="5" max="40" step="1" value="15">
+      </div>
+      <div class="field">
+        <label>Height <b id="heightVal">2.5 m</b></label>
+        <input type="range" id="height" min="2" max="4" step="0.1" value="2.5">
+      </div>
+    </div>
+
+    <div>
+      <div class="group-label">Sunlight</div>
+      <div class="field">
+        <label>Direction <b id="sunAzVal">135°</b></label>
+        <input type="range" id="sunAz" min="0" max="359" step="1" value="135">
+      </div>
+      <div class="field">
+        <label>Height <b id="sunAltVal">55°</b></label>
+        <input type="range" id="sunAlt" min="10" max="85" step="1" value="55">
+      </div>
+    </div>
+
+    <div>
+      <div class="group-label">Grid</div>
+      <div class="field checkbox-row">
+        <input type="checkbox" id="snapToggle" checked>
+        <label style="margin:0;" for="snapToggle">Snap to grid</label>
+      </div>
+      <select id="gridSize">
+        <option value="0.1">10 cm</option>
+        <option value="0.25" selected>25 cm</option>
+        <option value="0.5">50 cm</option>
+        <option value="1">1 m</option>
+      </select>
+    </div>
+
+    <div>
+      <div class="group-label">View</div>
+      <button class="action-btn" id="fitBtn">Fit plan to view</button>
+      <button class="action-btn" id="fit3dBtn">Reset 3D camera</button>
+    </div>
+
+    <div>
+      <div class="group-label">File</div>
+      <button class="action-btn" id="exportBtn">Export plan (.json)</button>
+      <button class="action-btn" id="importBtn">Import plan…</button>
+      <input type="file" id="importFile" accept="application/json" style="display:none;">
+      <button class="action-btn danger" id="clearBtn">Clear all</button>
+    </div>
+
+    <div class="hint">
+      Draw: click to start a wall, click again to place each corner, chain continues automatically — press <b>Esc</b> or right‑click to stop. In the 3D view, hold <b>Ctrl/⌘</b> while dragging to pan instead of orbit. Autosaves in this browser.
+    </div>
+  </aside>
+
+  <main>
+    <div class="mobile-tabs">
+      <button class="active" data-panel="p2d">2D Plan</button>
+      <button data-panel="p3d">3D View</button>
+    </div>
+
+    <div class="panel" id="p2d">
+      <div class="panel-head"><span>Blueprint — top view</span><span id="scaleLabel">1 sq = 25 cm</span></div>
+      <div class="canvas-wrap">
+        <canvas id="canvas2d"></canvas>
+        <div class="empty-hint" id="emptyHint2d"><p>Select "Draw wall" and click on the grid to place your first corner.</p></div>
+      </div>
+    </div>
+
+    <div class="panel hidden-mobile" id="p3d">
+      <div class="panel-head"><span>Model — drag to orbit, scroll to zoom</span><span id="gpuLabel">WebGPU</span></div>
+      <div class="canvas-wrap">
+        <canvas id="canvas3d"></canvas>
+        <div class="empty-hint" id="emptyHint3d"><p>Your walls will rise here in 3D as you draw them.</p></div>
+        <div class="gpu-fallback" id="gpuFallback" style="display:none;">
+          <p>This browser doesn't support WebGPU, so the 3D preview can't run. Try a recent desktop Chrome or Edge. Your 2D plan still works fully on the left.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
