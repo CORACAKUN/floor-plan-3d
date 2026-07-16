@@ -17,13 +17,6 @@ Plan/Build is a dependency-free, browser-based floor-plan studio. Draw a plan in
 
 Store project screenshots in [`screenshots/`](screenshots/).
 
-
-
-```md
-![2D plan editor](screenshots/2d-plan.png)
-<!-- ![3D elevation preview](screenshots/3d-preview.png) -->
-```
-
 ## How to use it
 
 1. Open `index.html` in a modern desktop browser. A local static server is recommended, for example VS Code Live Server or `python -m http.server`.
