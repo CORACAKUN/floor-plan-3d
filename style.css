@@ -170,6 +170,8 @@
   }
   .action-btn:hover{border-color:var(--cyan); background:rgba(127,209,224,0.08);}
   .action-btn.danger:hover{border-color:var(--danger); background:rgba(232,116,106,0.1); color:var(--danger);}
+  .edit-grid{display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:7px;}
+  .edit-grid .action-btn{margin:0; padding:7px; font-size:12px;}
   .hint{
     font-size:11.5px;
     line-height:1.5;
@@ -220,6 +222,11 @@
   #canvas3d{cursor:grab;}
   #canvas2d.tool-move{cursor:grab;}
   #canvas2d.tool-delete{cursor:not-allowed;}
+  #canvas2d.tool-select{cursor:default;}
+  #canvas2d.tool-cut{cursor:crosshair;}
+  .wall-menu{position:absolute; z-index:5; min-width:132px; padding:5px; background:var(--bg-panel); border:1px solid var(--border-strong); border-radius:6px; box-shadow:0 8px 20px rgba(0,0,0,.3);}
+  .wall-menu button{display:block; width:100%; padding:7px 9px; color:var(--text); text-align:left; background:transparent; border:0; border-radius:4px; font:12px Inter,sans-serif; cursor:pointer;}
+  .wall-menu button:hover{background:rgba(127,209,224,.12); color:var(--cyan);}
 
   .empty-hint{
     position:absolute;
@@ -300,4 +307,3 @@
     color:var(--text);
     cursor:pointer;
   }
-  

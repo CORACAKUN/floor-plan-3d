@@ -7,6 +7,9 @@
   let vertices = [];   // {id, x, y}  (y = plan "depth", maps to world z)
   let walls = [];      // {id, a, b}  vertex ids
   let nextId = 1;
+  let selectedWallIds = new Set();
+  let clipboardWalls = null;
+  let pasteCount = 0;
 
   let tool = 'wall';
   let chainStart = null; // {id: number|null, x, y} — id null means not yet committed to vertices[]
@@ -38,7 +41,8 @@
   function applyLoaded(data){
     if(!data) return;
     vertices = data.vertices || [];
-    walls = data.walls || [];
+    walls = (data.walls || []).map(w=>({ ...w, openings: w.openings || [] }));
+    selectedWallIds.clear();
     nextId = data.nextId || (Math.max(0,...vertices.map(v=>v.id),...walls.map(w=>w.id))+1);
     wallThickness = data.wallThickness || 0.15;
     wallHeight = data.wallHeight || 2.5;
@@ -93,7 +97,7 @@
     if(aId===bId) return;
     const exists = walls.some(w => (w.a===aId&&w.b===bId)||(w.a===bId&&w.b===aId));
     if(exists) return;
-    walls.push({ id: nextId++, a: aId, b: bId });
+    walls.push({ id: nextId++, a: aId, b: bId, openings: [] });
   }
 
   function pruneOrphanVertices(){
@@ -145,6 +149,7 @@
     vertices = data.vertices;
     walls = data.walls;
     nextId = data.nextId;
+    selectedWallIds.clear();
   }
   function pushHistory(){
     undoStack.push(snapshotState());
@@ -156,12 +161,44 @@
     document.getElementById('undoBtn').disabled = undoStack.length===0;
     document.getElementById('redoBtn').disabled = redoStack.length===0;
   }
+  function updateEditButtons(){
+    const hasSelection = selectedWallIds.size>0;
+    document.getElementById('copyBtn').disabled = !hasSelection;
+    document.getElementById('duplicateBtn').disabled = !hasSelection;
+    document.getElementById('pasteBtn').disabled = !clipboardWalls;
+  }
+  function selectWalls(ids, additive=false){
+    if(!additive) selectedWallIds.clear();
+    ids.forEach(id=>selectedWallIds.add(id));
+    updateEditButtons(); draw2d();
+  }
+  function copySelection(){
+    const picked = walls.filter(w=>selectedWallIds.has(w.id));
+    if(!picked.length) return;
+    const ids = new Set(); picked.forEach(w=>{ids.add(w.a); ids.add(w.b);});
+    const points = [...ids].map(id=>vertexById(id)).filter(Boolean);
+    const minX=Math.min(...points.map(v=>v.x)), minY=Math.min(...points.map(v=>v.y));
+    clipboardWalls = { vertices:points.map(v=>({id:v.id,x:v.x-minX,y:v.y-minY})), walls:JSON.parse(JSON.stringify(picked)), minX, minY };
+    pasteCount=0; updateEditButtons();
+  }
+  function pasteSelection(){
+    if(!clipboardWalls) return;
+    pushHistory();
+    const offset = 0.5 + pasteCount*0.5;
+    const map = new Map();
+    clipboardWalls.vertices.forEach(v=>{ const n={id:nextId++,x:v.x+clipboardWalls.minX+offset,y:v.y+clipboardWalls.minY+offset}; vertices.push(n); map.set(v.id,n.id); });
+    const added=[];
+    clipboardWalls.walls.forEach(w=>{ const n={...JSON.parse(JSON.stringify(w)),id:nextId++,a:map.get(w.a),b:map.get(w.b)}; walls.push(n); added.push(n.id); });
+    pasteCount++; selectWalls(added); rebuildAndSave();
+  }
+  function duplicateSelection(){ copySelection(); pasteSelection(); }
   function undo(){
     if(undoStack.length===0) return;
     redoStack.push(snapshotState());
     restoreState(undoStack.pop());
     chainStart = null;
     updateUndoRedoButtons();
+    updateEditButtons();
     rebuildAndSave();
   }
   function redo(){
@@ -170,6 +207,7 @@
     restoreState(redoStack.pop());
     chainStart = null;
     updateUndoRedoButtons();
+    updateEditButtons();
     rebuildAndSave();
   }
 
@@ -242,8 +280,23 @@
       ctx.moveTo(pts[0].x, pts[0].y);
       for(let i=1;i<pts.length;i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
-      ctx.fillStyle = isHover ? (tool==='delete' ? '#e8746a' : '#7fd1e0') : '#f4f7fb';
+      const selected = selectedWallIds.has(wall.id);
+      ctx.fillStyle = isHover ? (tool==='delete' ? '#e8746a' : '#7fd1e0') : (selected ? '#e8a13c' : '#f4f7fb');
       ctx.fill();
+      // opening markers: a dark gap with an amber edge in plan view
+      (wall.openings||[]).forEach(opening=>{
+        const a=vertexById(wall.a), b=vertexById(wall.b); if(!a||!b) return;
+        const len=dist(a,b); if(!len) return;
+        const center=Math.max(0,Math.min(1,opening.center||0.5));
+        const half=(opening.width||0.9)/(2*len);
+        const q0={x:a.x+(b.x-a.x)*(center-half),y:a.y+(b.y-a.y)*(center-half)};
+        const q1={x:a.x+(b.x-a.x)*(center+half),y:a.y+(b.y-a.y)*(center+half)};
+        const s0=worldToScreen(q0), s1=worldToScreen(q1);
+        ctx.strokeStyle='#0d2743'; ctx.lineWidth=Math.max(4,wallThickness*view2d.scale+2);
+        ctx.beginPath(); ctx.moveTo(s0.x,s0.y); ctx.lineTo(s1.x,s1.y); ctx.stroke();
+        ctx.strokeStyle='#e8a13c'; ctx.lineWidth=1;
+        ctx.beginPath(); ctx.moveTo(s0.x,s0.y); ctx.lineTo(s1.x,s1.y); ctx.stroke();
+      });
     });
 
     // preview chain segment
@@ -310,9 +363,11 @@
     tool = t;
     chainStart = null;
     document.querySelectorAll('.tool-btn').forEach(b=>b.classList.toggle('active', b.dataset.tool===t));
-    canvas2d.classList.remove('tool-move','tool-delete');
+    canvas2d.classList.remove('tool-move','tool-delete','tool-select','tool-cut');
     if(t==='move') canvas2d.classList.add('tool-move');
     if(t==='delete') canvas2d.classList.add('tool-delete');
+    if(t==='select') canvas2d.classList.add('tool-select');
+    if(t==='cut') canvas2d.classList.add('tool-cut');
     document.querySelector('#statMode b').textContent = t;
     draw2d();
   }
@@ -321,6 +376,10 @@
   });
   document.getElementById('undoBtn').addEventListener('click', undo);
   document.getElementById('redoBtn').addEventListener('click', redo);
+  document.getElementById('selectAllBtn').addEventListener('click', ()=>selectWalls(walls.map(w=>w.id)));
+  document.getElementById('copyBtn').addEventListener('click', copySelection);
+  document.getElementById('pasteBtn').addEventListener('click', pasteSelection);
+  document.getElementById('duplicateBtn').addEventListener('click', duplicateSelection);
 
   window.addEventListener('keydown', (e)=>{
     const mod = e.ctrlKey || e.metaKey;
@@ -334,10 +393,19 @@
       redo();
       return;
     }
-    if(e.target.tagName==='INPUT') return;
+    if(mod && (e.key==='c' || e.key==='C')){ e.preventDefault(); copySelection(); return; }
+    if(mod && (e.key==='v' || e.key==='V')){ e.preventDefault(); pasteSelection(); return; }
+    if(mod && (e.key==='d' || e.key==='D')){ e.preventDefault(); duplicateSelection(); return; }
+    if(mod && (e.key==='a' || e.key==='A')){ e.preventDefault(); selectWalls(walls.map(w=>w.id)); return; }
+    if(e.target.tagName==='INPUT' || e.target.tagName==='SELECT') return;
     if(e.key==='w' || e.key==='W') setTool('wall');
     if(e.key==='m' || e.key==='M') setTool('move');
     if(e.key==='e' || e.key==='E') setTool('delete');
+    if(e.key==='s' || e.key==='S') setTool('select');
+    if(e.key==='c' || e.key==='C') setTool('cut');
+    if((e.key==='Delete' || e.key==='Backspace') && selectedWallIds.size){
+      pushHistory(); walls=walls.filter(w=>!selectedWallIds.has(w.id)); selectedWallIds.clear(); pruneOrphanVertices(); rebuildAndSave(); updateEditButtons();
+    }
     if(e.key==='Escape'){ chainStart=null; draw2d(); }
   });
 
@@ -364,6 +432,24 @@
     t = Math.max(0,Math.min(1,t));
     const cx=a.x+t*dx, cy=a.y+t*dy;
     return Math.hypot(p.x-cx,p.y-cy);
+  }
+  function cutSettings(){
+    return { width:parseFloat(document.getElementById('cutWidth').value), height:parseFloat(document.getElementById('cutHeight').value), sill:parseFloat(document.getElementById('cutSill').value) };
+  }
+  function addOpening(wall, worldPoint){
+    const a=vertexById(wall.a), b=vertexById(wall.b); if(!a||!b) return;
+    const dx=b.x-a.x, dy=b.y-a.y, len2=dx*dx+dy*dy;
+    const center=Math.max(0,Math.min(1,((worldPoint.x-a.x)*dx+(worldPoint.y-a.y)*dy)/len2));
+    const settings=cutSettings(), len=Math.sqrt(len2);
+    if(settings.width>=len-0.1){ alert('That opening is too wide for this wall.'); return; }
+    const half=settings.width/(2*len);
+    if(center-half<0.03 || center+half>0.97){ alert('Keep the opening clear of the wall ends.'); return; }
+    const overlap=(wall.openings||[]).some(o=>Math.abs((o.center||.5)-center) < ((o.width||.9)+settings.width)/(2*len)+0.03);
+    if(overlap){ alert('That opening overlaps an existing cut.'); return; }
+    pushHistory();
+    wall.openings = wall.openings || [];
+    wall.openings.push({id:nextId++, center, ...settings});
+    rebuildAndSave();
   }
 
   canvas2d.addEventListener('pointerdown', (e)=>{
@@ -408,9 +494,20 @@
       if(w){
         pushHistory();
         walls = walls.filter(x=>x.id!==w.id);
+        selectedWallIds.delete(w.id);
         pruneOrphanVertices();
         rebuildAndSave();
+        updateEditButtons();
       }
+    } else if(tool==='select'){
+      const w=findWallNearScreen(sp, 10);
+      if(w){
+        if(e.ctrlKey||e.metaKey){ if(selectedWallIds.has(w.id)) selectedWallIds.delete(w.id); else selectedWallIds.add(w.id); updateEditButtons(); draw2d(); }
+        else selectWalls([w.id]);
+      } else selectWalls([]);
+    } else if(tool==='cut'){
+      const w=findWallNearScreen(sp, 12);
+      if(w) addOpening(w, wp);
     }
     draw2d();
   });
@@ -438,7 +535,7 @@
     if(tool==='move'){
       const near = findVertexNearWorld(mouseWorld, 20/view2d.scale);
       hoverVertexId = near ? near.id : null;
-    } else if(tool==='delete'){
+    } else if(tool==='delete' || tool==='select' || tool==='cut'){
       const w = findWallNearScreen(sp, 10);
       hoverWallId = w ? w.id : null;
     } else {
@@ -460,7 +557,21 @@
 
   canvas2d.addEventListener('contextmenu', (e)=>{
     e.preventDefault();
-    if(tool==='wall'){ chainStart=null; draw2d(); }
+    const sp=screenPosFromEvent(e), w=findWallNearScreen(sp, 12);
+    if(w){
+      selectWalls([w.id]);
+      const menu=document.getElementById('wallMenu');
+      menu.hidden=false; menu.style.left=sp.x+'px'; menu.style.top=sp.y+'px'; menu.dataset.wallId=w.id;
+    } else if(tool==='wall'){ chainStart=null; draw2d(); }
+  });
+  document.addEventListener('pointerdown', e=>{ if(!document.getElementById('wallMenu').contains(e.target)) document.getElementById('wallMenu').hidden=true; });
+  document.getElementById('wallMenu').addEventListener('click', e=>{
+    const action=e.target.dataset.menuAction, id=parseInt(e.currentTarget.dataset.wallId,10), wall=walls.find(w=>w.id===id);
+    e.currentTarget.hidden=true; if(!action||!wall) return;
+    if(action==='select') selectWalls([id]);
+    if(action==='copy'){ selectWalls([id]); copySelection(); }
+    if(action==='cut'){ setTool('cut'); const a=vertexById(wall.a),b=vertexById(wall.b); addOpening(wall,{x:(a.x+b.x)/2,y:(a.y+b.y)/2}); }
+    if(action==='delete'){ pushHistory(); walls=walls.filter(w=>w.id!==id); selectedWallIds.delete(id); pruneOrphanVertices(); rebuildAndSave(); updateEditButtons(); }
   });
 
   canvas2d.addEventListener('wheel', (e)=>{
@@ -495,6 +606,7 @@
     if(!confirm('Clear the entire floor plan?')) return;
     pushHistory();
     vertices=[]; walls=[]; chainStart=null;
+    selectedWallIds.clear(); updateEditButtons();
     rebuildAndSave();
     draw2d();
   });
@@ -518,6 +630,7 @@
         pushHistory();
         applyLoaded(data);
         chainStart=null;
+        updateEditButtons();
         rebuildAndSave();
         draw2d();
       }catch(err){ alert('Could not read that file — is it a plan exported from here?'); }
@@ -541,6 +654,14 @@
   });
   document.getElementById('snapToggle').addEventListener('change', (e)=>{ snapEnabled = e.target.checked; });
   document.getElementById('gridSize').addEventListener('change', (e)=>{ gridSize = parseFloat(e.target.value); draw2d(); });
+  ['cutWidth','cutHeight','cutSill'].forEach(id=>document.getElementById(id).addEventListener('input', e=>{
+    document.getElementById(id+'Val').textContent=parseFloat(e.target.value).toFixed(1)+' m';
+  }));
+  document.getElementById('cutPreset').addEventListener('change', e=>{
+    const values=e.target.value==='door'?{cutWidth:.9,cutHeight:2.1,cutSill:0}:e.target.value==='window'?{cutWidth:1.2,cutHeight:1.2,cutSill:.9}:null;
+    if(!values) return;
+    Object.entries(values).forEach(([id,value])=>{ document.getElementById(id).value=value; document.getElementById(id+'Val').textContent=value.toFixed(1)+' m'; });
+  });
 
   function rebuildAndSave(){
     document.getElementById('statWalls').textContent = walls.length;
@@ -693,6 +814,16 @@
     pv(p0); pv(p1); pv(p2);
     pv(p0); pv(p2); pv(p3);
   }
+  function pushWallBlock(arr, fp, t0, t1, y0, y1){
+    if(t1-t0<1e-5 || y1-y0<1e-5) return;
+    const at=t=>({x:fp.a.x+(fp.b.x-fp.a.x)*t,y:fp.a.y+(fp.b.y-fp.a.y)*t});
+    const a=at(t0), b=at(t1), half=wallThickness/2;
+    const p0=[a.x+fp.px,y0,a.y+fp.pz], p1=[a.x-fp.px,y0,a.y-fp.pz], p2=[b.x-fp.px,y0,b.y-fp.pz], p3=[b.x+fp.px,y0,b.y+fp.pz];
+    const p4=[p0[0],y1,p0[2]], p5=[p1[0],y1,p1[2]], p6=[p2[0],y1,p2[2]], p7=[p3[0],y1,p3[2]];
+    pushQuad(arr,p3,p2,p1,p0,[0,-1,0],WALL_COLOR); pushQuad(arr,p4,p5,p6,p7,[0,1,0],WALL_COLOR);
+    pushQuad(arr,p0,p3,p7,p4,[fp.px/half,0,fp.pz/half],WALL_COLOR); pushQuad(arr,p2,p1,p5,p6,[-fp.px/half,0,-fp.pz/half],WALL_COLOR);
+    pushQuad(arr,p1,p0,p4,p5,[-fp.ux,0,-fp.uz],WALL_COLOR); pushQuad(arr,p3,p2,p6,p7,[fp.ux,0,fp.uz],WALL_COLOR);
+  }
 
   function buildGeometry(){
     const arr = [];
@@ -700,18 +831,14 @@
     walls.forEach(wall=>{
       const fp = wallFootprint(wall, deg);
       if(!fp) return;
-      const { ux, uz, px, pz } = fp;
       const h = wallHeight;
-
-      const p0=[fp.p0.x,0,fp.p0.y], p1=[fp.p1.x,0,fp.p1.y], p2=[fp.p2.x,0,fp.p2.y], p3=[fp.p3.x,0,fp.p3.y];
-      const p4=[fp.p0.x,h,fp.p0.y], p5=[fp.p1.x,h,fp.p1.y], p6=[fp.p2.x,h,fp.p2.y], p7=[fp.p3.x,h,fp.p3.y];
-
-      pushQuad(arr, p3,p2,p1,p0, [0,-1,0], WALL_COLOR);           // bottom
-      pushQuad(arr, p4,p5,p6,p7, [0,1,0], WALL_COLOR);            // top
-      pushQuad(arr, p0,p3,p7,p4, [px,0,pz].map((v)=>v/(wallThickness/2)), WALL_COLOR); // side +perp
-      pushQuad(arr, p2,p1,p5,p6, [-px,0,-pz].map((v)=>v/(wallThickness/2)), WALL_COLOR); // side -perp
-      pushQuad(arr, p1,p0,p4,p5, [-ux,0,-uz], WALL_COLOR);        // end cap a
-      pushQuad(arr, p3,p2,p6,p7, [ux,0,uz], WALL_COLOR);          // end cap b
+      const rawA=vertexById(wall.a), rawB=vertexById(wall.b), rawLen=dist(rawA,rawB), fpLen=dist(fp.a,fp.b);
+      const start=dist(fp.a,rawA)/fpLen;
+      const holes=(wall.openings||[]).map(o=>({t0:Math.max(0,start+(o.center||.5)*rawLen/fpLen-(o.width||.9)/(2*fpLen)),t1:Math.min(1,start+(o.center||.5)*rawLen/fpLen+(o.width||.9)/(2*fpLen)),y0:Math.max(0,o.sill||0),y1:Math.min(h,(o.sill||0)+(o.height||2.1))})).sort((a,b)=>a.t0-b.t0);
+      if(!holes.length){ pushWallBlock(arr,fp,0,1,0,h); return; }
+      let cursor=0;
+      holes.forEach(hole=>{ pushWallBlock(arr,fp,cursor,hole.t0,0,h); pushWallBlock(arr,fp,hole.t0,hole.t1,0,hole.y0); pushWallBlock(arr,fp,hole.t0,hole.t1,hole.y1,h); cursor=hole.t1; });
+      pushWallBlock(arr,fp,cursor,1,0,h);
     });
 
     if(vertices.length>0){
@@ -894,6 +1021,7 @@ fn fs(in: VSOut) -> @location(0) vec4<f32> {
   --------------------------------------------------------------- */
   async function boot(){
     await loadSaved();
+    updateEditButtons();
     document.getElementById('statWalls').textContent = walls.length;
     resizeCanvas2d();
     window.addEventListener('resize', resizeCanvas2d);
